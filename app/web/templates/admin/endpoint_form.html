@@ -65,7 +65,10 @@
     <label for="tags">tags</label>
     <input id="tags" name="tags" type="text" placeholder="local, fast"
            value="{{ endpoint.tags|join(', ') if endpoint else '' }}" />
-    <p class="small muted">Comma separated. Every build on this endpoint inherits them.</p>
+    <p class="small muted">
+      Comma separated. Every build on this endpoint inherits them; editing this
+      list also re-syncs the inherited tags on builds already published.
+    </p>
   </div>
 
   <div class="field-grid">
@@ -114,10 +117,12 @@
     <p class="small muted">
       Discovery replaces the model list with what <code>/models</code> returns right now.
       A model you switch off here stays out of the pickers until switched back on.
+      Model tags are inherited by future builds made through that model, which is how
+      you search the gallery for everything one model produced.
     </p>
     {% if models %}
     <table class="table">
-      <thead><tr><th>model</th><th>state</th><th></th></tr></thead>
+      <thead><tr><th>model</th><th>state</th><th></th><th>tags</th></tr></thead>
       <tbody>
         {% for model in models %}
         <tr>
@@ -128,6 +133,14 @@
               {{ csrf_input(request) }}
               <input type="hidden" name="enabled" value="{{ 0 if model.enabled else 1 }}" />
               <button class="button" type="submit">{{ "switch off" if model.enabled else "switch on" }}</button>
+            </form>
+          </td>
+          <td>
+            <form method="post" action="/admin/endpoints/{{ endpoint.id }}/models/{{ model.id }}/tags" class="inline">
+              {{ csrf_input(request) }}
+              <input type="text" name="tags" placeholder="strong, gpt"
+                     value="{{ model.tags|join(', ') }}" />
+              <button class="button" type="submit">save tags</button>
             </form>
           </td>
         </tr>

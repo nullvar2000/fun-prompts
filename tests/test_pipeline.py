@@ -128,6 +128,9 @@ def test_rerun_queues_the_same_prompt_against_new_targets(
 async def test_a_good_response_is_published_with_tags_and_metadata(
     db: Database, pipe: BuildPipeline, targets: list[Target], fake: FakeProvider
 ) -> None:
+    from app.storage.repos.endpoints import EndpointRepo
+
+    EndpointRepo(db).set_model_tags(targets[0].model_row_id, ("Strong", "llama-family"))
     result = pipe.submit(
         body="A dice game: roll d4 to d20, keep a rolling history and a high score",
         targets=targets[:1],
@@ -148,13 +151,14 @@ async def test_a_good_response_is_published_with_tags_and_metadata(
     assert version.validation["ok"] is True
     assert version.validation["extract"] == "as-is"
 
-    # Endpoint tags and derived tags, with their provenance recorded.
-    assert {"games", "random"} <= set(stored.tags)
+    # Model tags and derived tags, with their provenance recorded.
+    assert {"games", "random", "strong", "llama-family"} <= set(stored.tags)
     rows = db.query(
         "SELECT bt.source, t.name FROM build_tags bt JOIN tags t ON t.id = bt.tag_id WHERE bt.build_id = ?",
         (build.id,),
     )
-    assert {r["source"] for r in rows} == {"derived"}
+    assert {r["source"] for r in rows} == {"derived", "model"}
+    assert {r["name"] for r in rows if r["source"] == "model"} == {"strong", "llama-family"}
 
     # The builder prompt is what the model actually saw.
     system = fake.calls[0]["messages"][0]

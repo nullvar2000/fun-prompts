@@ -523,6 +523,20 @@ async def model_enabled(request: Request, endpoint_id: int, model_row_id: int):
     return _flash(f"/admin/endpoints/{endpoint_id}", f"{model.model_id} {'enabled' if enable else 'disabled'}")
 
 
+@router.post("/endpoints/{endpoint_id}/models/{model_row_id}/tags")
+async def model_tags(request: Request, endpoint_id: int, model_row_id: int):
+    container = _container(request)
+    _endpoint_or_404(container, endpoint_id)
+    model = container.endpoints.get_model(model_row_id)
+    if model is None or model.endpoint_id != endpoint_id:
+        raise HTTPException(404, "that model does not belong to this endpoint")
+    fields = await _form(request)
+    updated = container.endpoints.set_model_tags(model_row_id, _tags_from(fields))
+    if updated is None:
+        raise HTTPException(404, "that model does not belong to this endpoint")
+    return _flash(f"/admin/endpoints/{endpoint_id}", f"saved tags for {model.model_id}")
+
+
 # --- prompts ------------------------------------------------------------------
 PROMPTS_BACK = "/admin/prompts?show_hidden=1"
 

@@ -95,6 +95,77 @@ def test_endpoint_delete_cascades_to_models(endpoints: EndpointRepo) -> None:
     assert endpoints.get(endpoint.id) is None
 
 
+def test_model_tags_roundtrip_and_normalisation(db: Database, endpoints: EndpointRepo) -> None:
+    endpoint = endpoints.create(name="tagger", base_url="http://a")
+    endpoints.replace_models(endpoint.id, (("llama3", "Llama 3"), ("qwen", None)))
+    llama = next(m for m in endpoints.list_models(endpoint.id) if m.model_id == "llama3")
+    assert llama.tags == ()
+
+    updated = endpoints.set_model_tags(llama.id, ("  Strong ", "gpt-likes", "strong"))
+    assert updated is not None
+    assert updated.tags == ("gpt-likes", "strong")  # normalised, deduped, sorted
+    assert next(m for m in endpoints.list_models(endpoint.id) if m.model_id == "llama3").tags == ("gpt-likes", "strong")
+    # Untouched sibling stays untagged.
+    assert next(m for m in endpoints.list_models(endpoint.id) if m.model_id == "qwen").tags == ()
+
+    # Replace-all: saving a new list drops the old one.
+    endpoints.set_model_tags(llama.id, ("weak",))
+    assert endpoints.get_model(llama.id).tags == ("weak",)  # type: ignore[union-attr]
+    assert endpoints.set_model_tags(9999, ("x",)) is None
+
+
+def test_model_tags_cascade_with_the_model_row(db: Database, endpoints: EndpointRepo) -> None:
+    endpoint = endpoints.create(name="vanishing", base_url="http://a")
+    endpoints.replace_models(endpoint.id, (("here", None), ("gone-soon", None)))
+    doomed = next(m for m in endpoints.list_models(endpoint.id) if m.model_id == "gone-soon")
+    endpoints.set_model_tags(doomed.id, ("bye",))
+
+    # Re-discovery where that model disappeared: its tags go with the row.
+    endpoints.replace_models(endpoint.id, (("here", None),))
+    assert db.query("SELECT * FROM model_tags WHERE tag = 'bye'") == []
+
+    survivor = endpoints.list_models(endpoint.id)[0]
+    endpoints.set_model_tags(survivor.id, ("kept",))
+    endpoints.delete(endpoint.id)
+    assert db.query("SELECT * FROM model_tags") == []
+
+
+def test_endpoint_tag_edits_resync_existing_builds(db: Database, endpoints: EndpointRepo) -> None:
+    """Inherited tags survive an endpoint retag; hand-typed ones do not move."""
+    builds = BuildRepo(db)
+    prompts = PromptRepo(db)
+    endpoint = endpoints.create(name="retagged", base_url="http://a", tags=("old",))
+    endpoints.replace_models(endpoint.id, (("m", None),))
+    model = endpoints.list_models(endpoint.id)[0]
+    prompt = prompts.create(title="p", body="b")
+    build = builds.create(prompt_id=prompt.id, endpoint_id=endpoint.id, model_row_id=model.id)
+
+    # What publishing would have stamped, plus tags that came from elsewhere.
+    builds.tag_build(build.id, endpoint.tags, "endpoint")
+    builds.tag_build(build.id, ("handpicked",), "manual")
+    builds.tag_build(build.id, ("from-model",), "model")
+
+    endpoints.update(endpoint.id, tags=("new", "newer"))
+
+    rows = db.query(
+        "SELECT t.name, bt.source FROM build_tags bt JOIN tags t ON t.id = bt.tag_id WHERE bt.build_id = ?",
+        (build.id,),
+    )
+    as_pairs = {(row["name"], row["source"]) for row in rows}
+    assert ("old", "endpoint") not in as_pairs  # stale inherited tag replaced
+    assert ("new", "endpoint") in as_pairs and ("newer", "endpoint") in as_pairs
+    assert ("handpicked", "manual") in as_pairs  # other sources untouched
+    assert ("from-model", "model") in as_pairs
+
+    # Clearing the endpoint's tags strips only the inherited rows.
+    endpoints.update(endpoint.id, tags=())
+    survivors = {row["name"] for row in db.query(
+        "SELECT t.name FROM build_tags bt JOIN tags t ON t.id = bt.tag_id WHERE bt.build_id = ?",
+        (build.id,),
+    )}
+    assert survivors == {"handpicked", "from-model"}
+
+
 def test_prompt_slugs_stay_unique(db: Database, endpoints: EndpointRepo) -> None:
     prompts = PromptRepo(db)
     first = prompts.create(title="Dice Roller", body="roll")

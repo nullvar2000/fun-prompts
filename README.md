@@ -140,7 +140,7 @@ build, but it cannot add an endpoint or hide a build.
 | --- | --- |
 | `/admin` | worker state, queue depth, endpoint summary, the last failures |
 | `/admin/endpoints` | add/edit endpoints, set tags and per-endpoint caps, probe, discover models, delete |
-| `/admin/endpoints/{id}` | the same for one endpoint, plus its model list, enable/disable and its recent failures |
+| `/admin/endpoints/{id}` | the same for one endpoint, plus its model list, enable/disable, per-model tags (inherited by that model's future builds) and its recent failures |
 | `/admin/prompts` | edit a stored prompt, hide it, fork it, delete it, or re-run it on other endpoints |
 | `/admin/builds` | hide/unhide, re-run failed builds, cancel running ones, add or remove tags, delete |
 | `/admin/failures` | every rejected attempt, with the endpoint's raw response shown as escaped text |
@@ -314,7 +314,7 @@ imports upward, `domain/` performs no I/O, and only `main.py` wires things.
 .venv/bin/python -m pyflakes app tests
 ```
 
-443 tests cover config and secret bootstrap, security headers, the schema and
+478 tests cover config and secret bootstrap, security headers, the schema and
 repositories, provider adapters over real TCP (including timeouts and refused
 addresses), the prompt guard, HTML extraction, the artifact gate, the pipeline's
 publish/repair/reject/fail/cancel outcomes, follow-up turns (same model, version

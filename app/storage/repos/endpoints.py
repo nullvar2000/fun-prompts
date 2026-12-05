@@ -7,6 +7,7 @@ import sqlite3
 from app.domain.errors import ValidationError
 from app.domain.models import Endpoint, ModelTarget
 from app.storage.db import Database, utc_now
+from app.storage.repos.builds import sync_inherited_tags
 
 _COLUMNS = """
     id, name, base_url, provider_type, api_key_encrypted, enabled,
@@ -124,6 +125,17 @@ class EndpointRepo:
             if tags is not None:
                 conn.execute("DELETE FROM endpoint_tags WHERE endpoint_id = ?", (endpoint_id,))
                 self._insert_tags(conn, endpoint_id, tags)
+                # Endpoint tags are inherited at publish time, so an edit would
+                # otherwise leave older builds carrying the stale set forever.
+                # Re-sync the rows this endpoint owns; derived, model and
+                # manual tags on those builds are nobody else's business.
+                build_ids = tuple(
+                    int(row["id"])
+                    for row in conn.execute(
+                        "SELECT id FROM builds WHERE endpoint_id = ?", (endpoint_id,)
+                    )
+                )
+                sync_inherited_tags(conn, build_ids=build_ids, tags=tags, source="endpoint")
         return self.get(endpoint_id)
 
     def delete(self, endpoint_id: int) -> None:
@@ -176,11 +188,31 @@ class EndpointRepo:
         if enabled_only:
             sql += " AND enabled = 1"
         sql += " ORDER BY display_name IS NULL, display_name, model_id"
-        return [ModelTarget.from_row(row) for row in self.db.query(sql, (endpoint_id,))]
+        return [
+            ModelTarget.from_row(row, self._model_tags_for(int(row["id"])))
+            for row in self.db.query(sql, (endpoint_id,))
+        ]
 
     def get_model(self, model_row_id: int) -> ModelTarget | None:
         row = self.db.query_one("SELECT * FROM models WHERE id = ?", (model_row_id,))
-        return ModelTarget.from_row(row) if row else None
+        return ModelTarget.from_row(row, self._model_tags_for(int(row["id"]))) if row else None
+
+    def set_model_tags(self, model_row_id: int, tags: tuple[str, ...]) -> ModelTarget | None:
+        """Replace a model's tags. Returns the refreshed row, or ``None`` if the
+        model row is gone (it may have dropped out at the last discovery)."""
+        with self.db.transaction() as conn:
+            if conn.execute("SELECT 1 FROM models WHERE id = ?", (model_row_id,)).fetchone() is None:
+                return None
+            conn.execute("DELETE FROM model_tags WHERE model_row_id = ?", (model_row_id,))
+            for tag in {t.strip().lower() for t in tags if t.strip()}:
+                conn.execute(
+                    "INSERT OR IGNORE INTO model_tags (model_row_id, tag) VALUES (?, ?)",
+                    (model_row_id, tag),
+                )
+            # Model tags are stamped on builds when they publish, so this only
+            # affects future builds. (Endpoint tags sync because an edit there
+            # would otherwise silently strand every build already published.)
+        return self.get_model(model_row_id)
 
     def set_model_enabled(self, model_row_id: int, enabled: bool) -> None:
         self.db.execute("UPDATE models SET enabled = ? WHERE id = ?", (int(enabled), model_row_id))
@@ -214,5 +246,11 @@ class EndpointRepo:
     def _tags_for(self, endpoint_id: int) -> tuple[str, ...]:
         rows = self.db.query(
             "SELECT tag FROM endpoint_tags WHERE endpoint_id = ? ORDER BY tag", (endpoint_id,)
+        )
+        return tuple(row["tag"] for row in rows)
+
+    def _model_tags_for(self, model_row_id: int) -> tuple[str, ...]:
+        rows = self.db.query(
+            "SELECT tag FROM model_tags WHERE model_row_id = ? ORDER BY tag", (model_row_id,)
         )
         return tuple(row["tag"] for row in rows)

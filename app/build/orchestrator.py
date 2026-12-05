@@ -550,9 +550,12 @@ class BuildPipeline:
 
     def _apply_tags(self, build: Build) -> None:
         endpoint = self.endpoints.get(build.endpoint_id)
+        model = self.endpoints.get_model(build.model_row_id)
         prompt = self.prompts.get(build.prompt_id)
         if endpoint is not None and endpoint.tags:
             self.builds.tag_build(build.id, endpoint.tags, "endpoint")
+        if model is not None and model.tags:
+            self.builds.tag_build(build.id, model.tags, "model")
         if prompt is not None:
             self.builds.tag_build(build.id, derive_tags(prompt.body), "derived")
 

@@ -7,6 +7,7 @@ never assembles SQL, and so search/filter/sort behaviour is testable on its own.
 from __future__ import annotations
 
 import json
+import sqlite3
 
 from app.domain.models import Build, BuildVersion
 from app.domain.status import BuildStatus, require_build_transition
@@ -25,6 +26,45 @@ _SORTS: dict[str, str] = {
     "recently-built": "b.updated_at DESC, b.id DESC",
     "title": "p.title ASC, b.id DESC",
 }
+
+
+def sync_inherited_tags(
+    conn: sqlite3.Connection,
+    *,
+    build_ids: tuple[int, ...],
+    tags: tuple[str, ...],
+    source: str,
+) -> None:
+    """Replace one source's inherited tags across a set of builds, atomically.
+
+    Inherited tags are normally stamped on a build when it publishes; when the
+    admin edits the endpoint's tags, the previously-inherited rows have to be
+    replaced too, or old builds keep a stale copy forever. Only rows written by
+    *that* source are touched, so manual and derived tags survive untouched.
+    """
+    if not build_ids:
+        return
+    placeholders = ", ".join("?" * len(build_ids))
+    conn.execute(
+        f"DELETE FROM build_tags WHERE source = ? AND build_id IN ({placeholders})",
+        (source, *build_ids),
+    )
+    for tag in {t.strip().lower() for t in tags if t.strip()}:
+        cursor = conn.execute("SELECT id FROM tags WHERE name = ?", (tag,))
+        row = cursor.fetchone()
+        if row is None:
+            cursor = conn.execute("INSERT INTO tags (name) VALUES (?)", (tag,))
+            tag_id = int(cursor.lastrowid)
+        else:
+            tag_id = int(row["id"])
+        for build_id in build_ids:
+            conn.execute(
+                """
+                INSERT INTO build_tags (build_id, tag_id, source) VALUES (?, ?, ?)
+                ON CONFLICT(build_id, tag_id) DO NOTHING
+                """,
+                (build_id, tag_id, source),
+            )
 
 
 class BuildRepo:
@@ -363,8 +403,8 @@ class BuildRepo:
         """The tag vocabulary, with where each tag came from.
 
         Provenance matters here: an operator tidying tags needs to know that a
-        tag is inherited from an endpoint or auto-derived, because those are
-        regenerated on the next build rather than typed by hand.
+        tag is inherited from an endpoint or model, or auto-derived, because
+        those are regenerated on the next build rather than typed by hand.
         """
         rows = self.db.query(
             """

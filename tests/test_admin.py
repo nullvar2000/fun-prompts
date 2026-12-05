@@ -268,6 +268,32 @@ def test_enabled_toggle(panel: TestClient) -> None:
     assert state(panel).endpoints.get(endpoint_id).enabled is True
 
 
+def test_endpoint_tag_edit_resyncs_published_builds(panel: TestClient) -> None:
+    """The tag copy stamped at publish time follows later endpoint retags."""
+    seeded = EndpointRepo(state(panel).db).get_by_name("seed")
+    assert seeded is not None and seeded.tags == ("imported", "seed")
+    db = state(panel).db
+    build_ids = [
+        row["id"] for row in db.query("SELECT id FROM builds WHERE endpoint_id = ?", (seeded.id,))
+    ]
+    assert build_ids  # the seed app is a real build, and this test needs it
+
+    saved = admin_post(panel, f"/admin/endpoints/{seeded.id}", {"name": "seed", "tags": "Bundled, imported"})
+    assert notice(saved)[1] == "ok"
+
+    for build_id in build_ids:
+        rows = db.query(
+            "SELECT t.name, bt.source FROM build_tags bt JOIN tags t ON t.id = bt.tag_id"
+            " WHERE bt.build_id = ?",
+            (build_id,),
+        )
+        as_pairs = {(row["name"], row["source"]) for row in rows}
+        assert ("bundled", "endpoint") in as_pairs
+        assert ("imported", "endpoint") in as_pairs
+        assert ("seed", "endpoint") not in as_pairs  # the dropped tag left too
+        assert any(source == "derived" for _, source in as_pairs)  # not our business
+
+
 def test_delete_needs_the_name_typed(panel: TestClient) -> None:
     endpoint_id = _make_endpoint(panel, name="todelete")
     wrong = admin_post(panel, f"/admin/endpoints/{endpoint_id}/delete", {"confirm": "something else"})
@@ -336,6 +362,28 @@ def test_model_toggle_and_ownership_check(panel: TestClient) -> None:
 
     other = EndpointRepo(state(panel).db).create(name="other", base_url="http://127.0.0.1:9007/v1")
     wrong = admin_post(panel, f"/admin/endpoints/{other.id}/models/{model_id}/enabled", {"enabled": "0"})
+    assert wrong.status_code == 404
+
+
+def test_model_tags_save_and_roundtrip_through_the_form(panel: TestClient) -> None:
+    fake = FakeProvider()
+    endpoint_id, model_id = make_live_endpoint(panel, fake, name="taggable")
+
+    saved = admin_post(panel, f"/admin/endpoints/{endpoint_id}/models/{model_id}/tags", {"tags": " Strong, gpt  "})
+    assert "saved tags for m1" in notice(saved)[0]
+    assert state(panel).endpoints.get_model(model_id).tags == ("gpt", "strong")
+
+    # The value comes back into the form, so a later edit starts from it.
+    detail = panel.get(f"/admin/endpoints/{endpoint_id}").text
+    assert 'value="gpt, strong"' in detail
+
+    # Blank clears them (and only them — the enable flag is untouched).
+    admin_post(panel, f"/admin/endpoints/{endpoint_id}/models/{model_id}/tags", {"tags": ""})
+    assert state(panel).endpoints.get_model(model_id).tags == ()
+
+    # A model from another endpoint is refused.
+    other = EndpointRepo(state(panel).db).create(name="other-tagged", base_url="http://127.0.0.1:9008/v1")
+    wrong = admin_post(panel, f"/admin/endpoints/{other.id}/models/{model_id}/tags", {"tags": "nope"})
     assert wrong.status_code == 404
 
 

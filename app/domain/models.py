@@ -27,13 +27,15 @@ class ModelTarget:
     display_name: str | None = None
     enabled: bool = True
     discovered_at: str = ""
+    #: Admin tags; every build through this model inherits them.
+    tags: tuple[str, ...] = ()
 
     @property
     def label(self) -> str:
         return self.display_name or self.model_id
 
     @classmethod
-    def from_row(cls, row: sqlite3.Row) -> ModelTarget:
+    def from_row(cls, row: sqlite3.Row, tags: tuple[str, ...] = ()) -> ModelTarget:
         return cls(
             id=row["id"],
             endpoint_id=row["endpoint_id"],
@@ -41,6 +43,7 @@ class ModelTarget:
             display_name=row["display_name"],
             enabled=_as_bool(row["enabled"]),
             discovered_at=row["discovered_at"],
+            tags=tags,
         )
 
 
