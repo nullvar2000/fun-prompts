@@ -179,6 +179,13 @@ h2.section { margin: 26px 0 8px; font-size: 15px; text-transform: uppercase; let
 .table .pill, .chip-row .pill { background: transparent; color: var(--muted); border: 1px solid var(--line); }
 .pill-off { color: var(--accent); border-color: var(--accent); }
 
+/* The model list doubles as the tag editor: the state pill, the toggle button
+   and the tag input do not fit a 320px split column without squashing the
+   input, so this panel spans the whole split and the narrow panels share the
+   row underneath. The input takes whatever width the row leaves over. */
+.split .panel-full { grid-column: 1 / -1; }
+.model-tags input { flex: 1 1 180px; width: auto; min-width: 0; }
+
 .field { display: grid; gap: 4px; margin: 0 0 14px; }
 .field label { color: var(--muted); font-size: 13px; }
 .field-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }

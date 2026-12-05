@@ -102,7 +102,7 @@
 
 {% if endpoint %}
 <div class="split">
-  <div class="panel">
+  <div class="panel panel-full">
     <h2>check it</h2>
     <div class="actions">
       <form method="post" action="/admin/endpoints/{{ endpoint.id }}/probe">
@@ -136,7 +136,7 @@
             </form>
           </td>
           <td>
-            <form method="post" action="/admin/endpoints/{{ endpoint.id }}/models/{{ model.id }}/tags" class="inline">
+            <form method="post" action="/admin/endpoints/{{ endpoint.id }}/models/{{ model.id }}/tags" class="inline model-tags">
               {{ csrf_input(request) }}
               <input type="text" name="tags" placeholder="strong, gpt"
                      value="{{ model.tags|join(', ') }}" />
