@@ -19,6 +19,23 @@
   can be re-run; a published build gets a new version instead of a redo.
 </p>
 
+{% set failed_total = status_counts.get('rejected', 0) + status_counts.get('failed', 0) + status_counts.get('cancelled', 0) %}
+{% if failed_total %}
+<details class="danger-zone">
+  <summary>clear all failed builds ({{ failed_total }})</summary>
+  <p class="small muted">
+    Throws away every rejected, failed or cancelled build at once: their versions,
+    tags, queue jobs and failure records go with them. Published and in-flight
+    builds are untouched.
+  </p>
+  <form method="post" action="/admin/builds/clear-failed" class="inline">
+    {{ csrf_input(request) }}
+    <input type="text" name="confirm" placeholder="clear" required />
+    <button class="button button-danger" type="submit">clear {{ failed_total }} failed build(s)</button>
+  </form>
+</details>
+{% endif %}
+
 {% if builds %}
 <table class="table">
   <thead>

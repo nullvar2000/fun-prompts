@@ -60,6 +60,36 @@ def test_illegal_status_change_is_refused(db: Database, builds: BuildRepo) -> No
         builds.set_status(build_id, BuildStatus.GENERATING)
 
 
+def test_clear_failed_removes_only_the_doomed_builds(db: Database, builds: BuildRepo) -> None:
+    published = _build(db, builds, title="Keeper")
+    endpoint, models = make_endpoint(db, name="ep-doomed")
+    prompt = make_prompt(db, title="Doomed")
+
+    def doomed() -> int:
+        return int(
+            builds.create(prompt_id=prompt.id, endpoint_id=endpoint.id, model_row_id=models[0].id).id
+        )
+
+    failed = doomed()
+    builds.set_status(failed, BuildStatus.FAILED)
+    builds.record_failure(failed, job_id=None, stage="provider", error_text="boom")
+    cancelled = doomed()
+    builds.set_status(cancelled, BuildStatus.CANCELLED)
+    rejected = doomed()
+    for step in (BuildStatus.GENERATING, BuildStatus.VALIDATING, BuildStatus.REJECTED):
+        builds.set_status(rejected, step)
+    in_flight = doomed()  # stays queued
+
+    assert builds.failure_count() == 1
+    assert builds.clear_failed() == 3
+    assert builds.failure_count() == 0  # failure records cascade with their build
+    assert builds.get(published) is not None
+    assert builds.get(in_flight) is not None
+    for doomed_id in (failed, cancelled, rejected):
+        assert builds.get(doomed_id) is None
+    assert builds.clear_failed() == 0
+
+
 def test_tag_filters_are_and_combined(db: Database, builds: BuildRepo) -> None:
     _build(db, builds, title="Dice", tags=("games", "random"))
     _build(db, builds, title="Timer", tags=("productivity",))

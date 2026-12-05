@@ -712,6 +712,20 @@ async def build_delete(request: Request, build_id: int):
     return _flash("/admin/builds", f"deleted build {build.id}")
 
 
+@router.post("/builds/clear-failed")
+async def builds_clear_failed(request: Request):
+    """Bulk-remove builds that ended rejected, failed or cancelled — housekeeping."""
+    container = _container(request)
+    fields = await _form(request)
+    if fields.get("confirm") != "clear":
+        return _flash("/admin/builds", "type 'clear' to confirm", "error")
+    cleared = container.builds.clear_failed()
+    if not cleared:
+        return _flash("/admin/builds", "no failed builds to clear")
+    log.warning("admin cleared %s failed build(s)", cleared)
+    return _flash("/admin/builds", f"cleared {cleared} failed build(s)")
+
+
 @router.post("/builds/{build_id}/retry")
 async def build_retry(request: Request, build_id: int):
     container = _container(request)

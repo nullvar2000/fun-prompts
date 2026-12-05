@@ -22,7 +22,7 @@ from app.providers.base import ModelInfo, ProviderError
 from app.storage.repos.endpoints import EndpointRepo
 from app.storage.repos.prompts import PromptRepo
 from tests.fakes import FakeProvider
-from tests.helpers import admin_post, sign_in
+from tests.helpers import admin_post, make_endpoint, sign_in
 
 
 @pytest.fixture
@@ -485,6 +485,30 @@ def test_build_delete_needs_the_word(panel: TestClient) -> None:
     assert state(panel).builds.get(build_id) is not None
     admin_post(panel, f"/admin/builds/{build_id}/delete", {"confirm": "delete"})
     assert state(panel).builds.get(build_id) is None
+
+
+def test_clear_failed_builds_needs_the_word_and_removes_them(panel: TestClient) -> None:
+    container = state(panel)
+    endpoint, models = make_endpoint(container.db, name="doomed-ep")
+    prompt = PromptRepo(container.db).create(title="Doomed run", body="build a thing")
+    build = container.builds.create(prompt_id=prompt.id, endpoint_id=endpoint.id, model_row_id=models[0].id)
+    container.builds.set_status(build.id, BuildStatus.FAILED)
+    container.builds.record_failure(build.id, job_id=None, stage="provider", error_text="kaboom")
+    published_before = container.builds.count_by_status()[BuildStatus.PUBLISHED]
+
+    refused = admin_post(panel, "/admin/builds/clear-failed", {"confirm": "delete"})
+    assert notice(refused)[1] == "error"
+    assert container.builds.get(build.id) is not None
+
+    cleared = admin_post(panel, "/admin/builds/clear-failed", {"confirm": "clear"})
+    assert "cleared 1 failed build" in notice(cleared)[0]
+    assert container.builds.get(build.id) is None
+    # The failure record went with the build, and published history survived.
+    assert container.builds.failure_count() == 0
+    assert container.builds.count_by_status()[BuildStatus.PUBLISHED] == published_before
+
+    again = admin_post(panel, "/admin/builds/clear-failed", {"confirm": "clear"})
+    assert "no failed builds" in notice(again)[0]
 
 
 def test_published_builds_are_not_regenerated_by_retry(panel: TestClient) -> None:

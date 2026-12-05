@@ -127,6 +127,23 @@ class BuildRepo:
     def delete(self, build_id: int) -> None:
         self.db.execute("DELETE FROM builds WHERE id = ?", (build_id,))
 
+    def clear_failed(self) -> int:
+        """Throw away every build that ended rejected, failed or cancelled; return the count.
+
+        The rows that explain each doomed build — versions, tags, queue jobs,
+        failure records — go with it through the schema's cascades. Published
+        builds and in-flight builds are never touched: only the three terminal
+        failure statuses match.
+        """
+        doomed = (BuildStatus.REJECTED, BuildStatus.FAILED, BuildStatus.CANCELLED)
+        placeholders = ", ".join("?" * len(doomed))
+        with self.db.transaction() as conn:
+            cursor = conn.execute(
+                f"DELETE FROM builds WHERE status IN ({placeholders})",
+                tuple(str(status) for status in doomed),
+            )
+        return cursor.rowcount
+
     # --- versions ------------------------------------------------------------
     def add_version(
         self,
